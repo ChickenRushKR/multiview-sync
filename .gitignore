@@ -1,0 +1,27 @@
+# 영상 원본
+*.MP4
+*.mp4
+*.mov
+*.avi
+*.mkv
+
+# 작업 디렉토리
+workspace/
+synced/
+_temp*/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+
+# IDE / OS
+.claude/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

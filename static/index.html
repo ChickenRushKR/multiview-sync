@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Multi-View Sync</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --bg:#0d0d0d; --surface:#1a1a1a; --s2:#222; --border:#2e2e2e;
+  --text:#e0e0e0; --muted:#666; --accent:#4f9cf9;
+  --accent-dim:rgba(79,156,249,.12); --ok:#52c41a; --err:#ff4d4f; --r:8px;
+}
+body { background:var(--bg); color:var(--text); font:14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
+
+header { padding:16px 32px; border-bottom:1px solid var(--border); display:flex; align-items:center; gap:12px; }
+header h1 { font-size:17px; font-weight:600; }
+header small { color:var(--muted); font-size:12px; }
+
+.container { max-width:1600px; margin:0 auto; padding:24px 32px 80px; }
+.section { background:var(--surface); border:1px solid var(--border); border-radius:var(--r); padding:24px; margin-bottom:20px; }
+.sec-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; }
+.sec-head h2 { font-size:12px; font-weight:600; letter-spacing:.5px; color:var(--muted); text-transform:uppercase; }
+
+/* Buttons */
+button { cursor:pointer; border:none; border-radius:6px; padding:7px 14px; font-size:13px; font-weight:500; transition:opacity .15s,background .15s; }
+button:disabled { opacity:.35; cursor:not-allowed; }
+.btn-p { background:var(--accent); color:#fff; }
+.btn-p:hover:not(:disabled) { opacity:.85; }
+.btn-g { background:var(--s2); color:var(--text); border:1px solid var(--border); }
+.btn-g:hover:not(:disabled) { background:#2a2a2a; }
+.btn-sm { padding:5px 10px; font-size:12px; }
+.btn-icon { padding:5px 9px; font-size:15px; min-width:34px; text-align:center; }
+
+/* Drop zone */
+#dropzone { border:2px dashed var(--border); border-radius:var(--r); padding:36px 24px; text-align:center; cursor:pointer; color:var(--muted); transition:border-color .2s,background .2s; }
+#dropzone:hover,#dropzone.over { border-color:var(--accent); background:var(--accent-dim); color:var(--text); }
+#dropzone .dz-icon { font-size:32px; margin-bottom:8px; }
+#dropzone p { font-size:13px; }
+#dropzone input { display:none; }
+.upload-actions { display:flex; gap:10px; margin-top:16px; align-items:center; }
+#upload-status { font-size:12px; color:var(--muted); }
+
+/* Log */
+.log { font-family:'Courier New',monospace; font-size:12px; background:#080808; border:1px solid var(--border); border-radius:6px; padding:12px 14px; max-height:200px; overflow-y:auto; margin-top:16px; }
+.ll { display:block; line-height:1.7; }
+.ll.ok { color:var(--ok); } .ll.err { color:var(--err); }
+
+/* Video grid */
+.video-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(420px,1fr)); gap:16px; }
+.vid-card { background:#000; border:1px solid var(--border); border-radius:var(--r); overflow:hidden; }
+.vid-card video { width:100%; aspect-ratio:16/9; display:block; background:#000; object-fit:contain; }
+.vid-foot { display:flex; align-items:center; padding:8px 12px; gap:8px; border-top:1px solid var(--border); background:var(--s2); }
+.vid-cam  { font-size:12px; font-weight:700; color:var(--accent); white-space:nowrap; }
+.vid-name { font-size:11px; color:var(--muted); flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* ── Group player bar ──────────────────────────────────────────────── */
+.gbar {
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+  padding:10px 14px; background:var(--s2);
+  border:1px solid var(--border); border-radius:6px; margin-bottom:16px;
+}
+.gbar-btns { display:flex; gap:5px; }
+.gbar-scrub {
+  flex:1; min-width:120px;
+  -webkit-appearance:none; appearance:none;
+  height:4px; background:var(--border); border-radius:2px;
+  outline:none; cursor:pointer;
+}
+.gbar-scrub::-webkit-slider-thumb {
+  -webkit-appearance:none; appearance:none;
+  width:14px; height:14px; border-radius:50%;
+  background:var(--accent); border:2px solid #fff;
+  box-shadow:0 1px 4px rgba(0,0,0,.5); cursor:pointer;
+}
+.gbar-scrub::-moz-range-thumb {
+  width:14px; height:14px; border-radius:50%;
+  background:var(--accent); border:2px solid #fff; cursor:pointer;
+}
+.gbar-time { font-size:12px; color:var(--text); font-variant-numeric:tabular-nums; white-space:nowrap; min-width:52px; }
+
+/* ── Crop section ─────────────────────────────────────────────────── */
+.cam-btns { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+.cam-btn.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+#ref-video { width:100%; aspect-ratio:16/9; display:block; background:#000; border-radius:6px; margin-bottom:14px; }
+
+/* Timeline */
+.timeline {
+  position:relative; height:44px; cursor:crosshair;
+  user-select:none; -webkit-user-select:none;
+  background:var(--s2); border-radius:4px;
+}
+.tl-track { position:absolute; left:8px; right:8px; height:6px; top:50%; transform:translateY(-50%); background:var(--border); border-radius:3px; pointer-events:none; }
+.tl-region { position:absolute; height:6px; top:50%; transform:translateY(-50%); background:var(--accent); opacity:.5; border-radius:3px; pointer-events:none; }
+.tl-handle { position:absolute; top:50%; transform:translate(-50%,-50%); cursor:ew-resize; z-index:4; }
+.tl-handle .knob { width:16px; height:16px; border-radius:50%; background:var(--accent); border:2.5px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.5); }
+.tl-ph { position:absolute; top:0; bottom:0; transform:translateX(-50%); z-index:5; cursor:ew-resize; display:flex; flex-direction:column; align-items:center; pointer-events:all; }
+.ph-head { width:0; height:0; border-left:5px solid transparent; border-right:5px solid transparent; border-top:7px solid #fff; }
+.ph-stem { width:2px; flex:1; background:rgba(255,255,255,.7); }
+.tl-times { display:flex; justify-content:space-between; margin-top:5px; font-size:11px; color:var(--muted); padding:0 4px; font-variant-numeric:tabular-nums; }
+.tl-times .cur { color:var(--text); font-weight:600; }
+
+.crop-ctrl { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
+.crop-info { font-size:12px; color:var(--muted); margin-left:auto; font-variant-numeric:tabular-nums; }
+
+.hidden { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎬 Multi-View Sync</h1>
+  <small>크로스-코릴레이션 기반 멀티캠 자동 싱크</small>
+</header>
+
+<div class="container">
+
+<!-- ① Upload -->
+<div class="section" id="sec-upload">
+  <div class="sec-head"><h2>1 · 영상 업로드</h2></div>
+  <div id="dropzone">
+    <div class="dz-icon">📁</div>
+    <p><strong>클릭</strong>하거나 드래그해서 파일 추가</p>
+    <p style="margin-top:4px;font-size:12px;color:#555">MP4 · MOV · AVI · MKV · 여러 파일 동시 선택 가능</p>
+    <input type="file" id="file-input" multiple accept="video/*">
+  </div>
+  <div class="video-grid hidden" id="grid-upload" style="margin-top:20px;"></div>
+  <div class="upload-actions">
+    <button class="btn-p" id="btn-sync" disabled>싱크 시작</button>
+    <span id="upload-status"></span>
+  </div>
+  <div class="log hidden" id="log-sync"></div>
+</div>
+
+<!-- ② Synced -->
+<div class="section hidden" id="sec-synced">
+  <div class="sec-head"><h2>2 · 싱크 결과</h2></div>
+  <!-- 공유 컨트롤 바 -->
+  <div class="gbar" id="gbar-synced">
+    <div class="gbar-btns">
+      <button class="btn-g btn-sm" onclick="GP.synced.playFrom(true)" title="처음부터 재생">⏮ 처음부터</button>
+      <button class="btn-g btn-icon" id="pp-synced" onclick="GP.synced.toggle()" title="재생/정지">▶</button>
+      <button class="btn-g btn-sm" onclick="GP.synced.pause()">⏸ 정지</button>
+    </div>
+    <input class="gbar-scrub" type="range" id="scrub-synced" min="0" max="60" value="0" step="0.05">
+    <span class="gbar-time" id="gtime-synced">0:00.0</span>
+    <button class="btn-g btn-sm" onclick="downloadAll('synced')">↓ 전체 다운로드</button>
+  </div>
+  <div class="video-grid" id="grid-synced"></div>
+</div>
+
+<!-- ③ Crop -->
+<div class="section hidden" id="sec-crop">
+  <div class="sec-head"><h2>3 · 구간 크롭</h2></div>
+  <div class="cam-btns" id="cam-btns"></div>
+  <video id="ref-video" preload="metadata" playsinline></video>
+  <div>
+    <div class="timeline" id="timeline">
+      <div class="tl-track"></div>
+      <div class="tl-region" id="tl-region"></div>
+      <div class="tl-handle" id="tl-s"><div class="knob"></div></div>
+      <div class="tl-handle" id="tl-e"><div class="knob"></div></div>
+      <div class="tl-ph" id="tl-ph"><div class="ph-head"></div><div class="ph-stem"></div></div>
+    </div>
+    <div class="tl-times">
+      <span id="lbl-s">0:00.0</span>
+      <span class="cur" id="lbl-cur">0:00.0</span>
+      <span id="lbl-e">0:00.0</span>
+    </div>
+  </div>
+  <div class="crop-ctrl">
+    <div style="display:flex;gap:4px">
+      <button class="btn-g btn-icon" title="1프레임 뒤로" onclick="stepFrame(-1)">⏮</button>
+      <button class="btn-g btn-icon" id="btn-pp" onclick="toggleRefPlay()">▶</button>
+      <button class="btn-g btn-icon" title="1프레임 앞으로" onclick="stepFrame(1)">⏭</button>
+    </div>
+    <div style="display:flex;gap:6px">
+      <button class="btn-g btn-sm" onclick="setStart()">⬅ 시작점</button>
+      <button class="btn-g btn-sm" onclick="setEnd()">종료점 ➡</button>
+    </div>
+    <button class="btn-p" id="btn-crop">크롭 적용</button>
+    <span class="crop-info" id="crop-info"></span>
+  </div>
+  <div class="log hidden" id="log-crop"></div>
+</div>
+
+<!-- ④ Cropped -->
+<div class="section hidden" id="sec-cropped">
+  <div class="sec-head"><h2>4 · 크롭 결과</h2></div>
+  <div class="gbar" id="gbar-cropped">
+    <div class="gbar-btns">
+      <button class="btn-g btn-sm" onclick="GP.cropped.playFrom(true)">⏮ 처음부터</button>
+      <button class="btn-g btn-icon" id="pp-cropped" onclick="GP.cropped.toggle()">▶</button>
+      <button class="btn-g btn-sm" onclick="GP.cropped.pause()">⏸ 정지</button>
+    </div>
+    <input class="gbar-scrub" type="range" id="scrub-cropped" min="0" max="60" value="0" step="0.05">
+    <span class="gbar-time" id="gtime-cropped">0:00.0</span>
+    <button class="btn-g btn-sm" onclick="downloadAll('cropped')">↓ 전체 다운로드</button>
+  </div>
+  <div class="video-grid" id="grid-cropped"></div>
+</div>
+
+</div>
+<script>
+// ── 상태 ──────────────────────────────────────────────────────────────────
+let sessionId=null, syncedFiles=[], croppedFiles=[], uploadedFiles=[], previewUrls=[];
+
+function fmt(s) {
+  if (!isFinite(s)||s<0) s=0;
+  return `${Math.floor(s/60)}:${(s%60).toFixed(1).padStart(4,'0')}`;
+}
+function camLabel(n) { const m=n.match(/[Cc]am[_\-]?(\d+)/); return m?`Cam ${m[1].padStart(2,'0')}`:n.split('_')[0]; }
+const $=id=>document.getElementById(id);
+const show=id=>$(id).classList.remove('hidden');
+const hide=id=>$(id).classList.add('hidden');
+function appendLog(id,msg){
+  const box=$(id); show(id);
+  const s=document.createElement('span');
+  s.className='ll'+(msg.startsWith('✓')||msg.includes('완료')?' ok':msg.includes('오류')||msg.includes('error')?' err':'');
+  s.textContent=msg; box.appendChild(s); box.scrollTop=box.scrollHeight;
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// GroupPlayer — 그리드 전체를 하나의 스크러버로 컨트롤
+// ══════════════════════════════════════════════════════════════════════
+class GroupPlayer {
+  constructor(gridId, scrubId, timeId, ppBtnId) {
+    this.gridId = gridId;
+    this.scrub  = $(scrubId);
+    this.timeEl = $(timeId);
+    this.ppBtn  = $(ppBtnId);
+    this.rafId  = null;
+
+    this.scrub.addEventListener('input', () => {
+      const t = +this.scrub.value;
+      this.vids().forEach(v => { v.currentTime = t; });
+      this.timeEl.textContent = fmt(t);
+    });
+    // 스크러버 드래그 시 재생 일시정지 후 seek, 뗄 때 상태 복원
+    let wasPlaying = false;
+    this.scrub.addEventListener('pointerdown', () => {
+      wasPlaying = !this.vids().every(v => v.paused);
+      if (wasPlaying) this.vids().forEach(v => v.pause());
+    });
+    this.scrub.addEventListener('pointerup', () => {
+      if (wasPlaying) this.vids().forEach(v => v.play().catch(()=>{}));
+    });
+  }
+
+  vids() { return [...document.querySelectorAll(`#${this.gridId} video`)]; }
+
+  setDuration(dur) {
+    this.scrub.max  = dur;
+    this.scrub.step = Math.max(0.033, dur / 2000);
+  }
+
+  async playFrom(fromStart) {
+    const vs = this.vids(); if (!vs.length) return;
+    vs.forEach(v => v.pause());
+    if (fromStart) {
+      await Promise.all(vs.map(v => new Promise(res => {
+        v.addEventListener('seeked', res, { once:true });
+        v.currentTime = 0;
+        setTimeout(res, 500);
+      })));
+    }
+    vs.forEach(v => v.play().catch(()=>{}));
+    this._startRaf();
+  }
+
+  toggle() {
+    const vs = this.vids(); if (!vs.length) return;
+    if (vs.every(v => v.paused)) { vs.forEach(v => v.play().catch(()=>{})); this._startRaf(); }
+    else { this.pause(); }
+  }
+
+  pause() {
+    this.vids().forEach(v => v.pause());
+    this._stopRaf();
+    this.ppBtn.textContent = '▶';
+  }
+
+  _startRaf() {
+    this._stopRaf();
+    const loop = () => {
+      const v = this.vids()[0];
+      if (v) {
+        this.scrub.value = v.currentTime;
+        this.timeEl.textContent = fmt(v.currentTime);
+        this.ppBtn.textContent = v.paused ? '▶' : '⏸';
+      }
+      this.rafId = requestAnimationFrame(loop);
+    };
+    this.rafId = requestAnimationFrame(loop);
+  }
+  _stopRaf() { if (this.rafId) { cancelAnimationFrame(this.rafId); this.rafId = null; } }
+}
+
+const GP = {
+  synced:  new GroupPlayer('grid-synced',  'scrub-synced',  'gtime-synced',  'pp-synced'),
+  cropped: new GroupPlayer('grid-cropped', 'scrub-cropped', 'gtime-cropped', 'pp-cropped'),
+};
+
+// ── 업로드 / 미리보기 ──────────────────────────────────────────────────────
+const dropzone=$('dropzone'), fileInput=$('file-input');
+dropzone.addEventListener('click', ()=>fileInput.click());
+dropzone.addEventListener('dragover', e=>{e.preventDefault();dropzone.classList.add('over');});
+dropzone.addEventListener('dragleave', ()=>dropzone.classList.remove('over'));
+dropzone.addEventListener('drop', e=>{e.preventDefault();dropzone.classList.remove('over');handleFiles(e.dataTransfer.files);});
+fileInput.addEventListener('change', ()=>handleFiles(fileInput.files));
+
+function handleFiles(files) {
+  previewUrls.forEach(u=>URL.revokeObjectURL(u)); previewUrls=[];
+  uploadedFiles=[...files];
+  const grid=$('grid-upload'); grid.innerHTML='';
+  uploadedFiles.forEach(f=>{
+    const url=URL.createObjectURL(f); previewUrls.push(url);
+    const c=document.createElement('div'); c.className='vid-card';
+    c.innerHTML=`<video src="${url}" preload="metadata" controls></video>
+      <div class="vid-foot"><span class="vid-cam">${camLabel(f.name)}</span><span class="vid-name">${f.name}</span></div>`;
+    grid.appendChild(c);
+  });
+  uploadedFiles.length?show('grid-upload'):hide('grid-upload');
+  $('btn-sync').disabled=!uploadedFiles.length;
+  $('upload-status').textContent=uploadedFiles.length?`${uploadedFiles.length}개 선택됨`:'';
+}
+
+// ── 싱크 ──────────────────────────────────────────────────────────────────
+$('btn-sync').addEventListener('click', async ()=>{
+  if(!uploadedFiles.length) return;
+  $('btn-sync').disabled=true; $('upload-status').textContent='업로드 중...';
+  const fd=new FormData(); uploadedFiles.forEach(f=>fd.append('files',f));
+  let res;
+  try { res=await fetch('/api/upload',{method:'POST',body:fd}); if(!res.ok) throw new Error(await res.text()); }
+  catch(e){ $('upload-status').textContent='실패: '+e.message; $('btn-sync').disabled=false; return; }
+  ({session_id:sessionId}=await res.json());
+  $('upload-status').textContent='싱크 처리 중...'; $('log-sync').innerHTML='';
+
+  const es=new EventSource(`/api/sync/${sessionId}`);
+  es.onmessage=ev=>{
+    const d=JSON.parse(ev.data);
+    if(d.log) appendLog('log-sync',d.log);
+    if(d.error){ es.close(); appendLog('log-sync','오류: '+d.error); $('btn-sync').disabled=false; }
+    if(d.done){
+      es.close(); syncedFiles=d.files;
+      $('upload-status').textContent='✓ 싱크 완료';
+      renderGrid('grid-synced',syncedFiles,'synced',()=>{
+        const v=document.querySelector('#grid-synced video');
+        if(v) v.addEventListener('loadedmetadata',()=>GP.synced.setDuration(v.duration),{once:true});
+      });
+      show('sec-synced'); initCropSection(syncedFiles); show('sec-crop');
+      $('btn-sync').disabled=false;
+    }
+  };
+  es.onerror=()=>{ es.close(); appendLog('log-sync','SSE 오류'); $('btn-sync').disabled=false; };
+});
+
+// ── 크롭 섹션 ─────────────────────────────────────────────────────────────
+const refVideo=$('ref-video');
+let dur=60, csec=0, cend=60, dragging=null;
+const TL_PAD=8;
+
+function initCropSection(files){
+  const btns=$('cam-btns'); btns.innerHTML='';
+  files.forEach((name,i)=>{
+    const b=document.createElement('button');
+    b.className='btn-g cam-btn'+(i===0?' active':'');
+    b.textContent=camLabel(name); b.onclick=()=>switchCam(name,b); btns.appendChild(b);
+  });
+  switchCam(files[0],btns.firstChild);
+}
+
+function switchCam(filename,btn){
+  document.querySelectorAll('.cam-btn').forEach(b=>b.classList.remove('active')); btn.classList.add('active');
+  const pt=refVideo.currentTime||0;
+  refVideo.src=`/api/videos/${sessionId}/synced/${filename}`;
+  refVideo.addEventListener('loadedmetadata',()=>{
+    dur=refVideo.duration; csec=Math.min(csec,dur); cend=Math.min(cend||dur,dur);
+    refVideo.currentTime=Math.min(pt,dur); tlDraw();
+  },{once:true});
+}
+
+// 타임라인
+const tl=$('timeline'), tlReg=$('tl-region'), tlS=$('tl-s'), tlE=$('tl-e'), tlPh=$('tl-ph');
+function tlW(){ return tl.clientWidth - TL_PAD*2; }
+function t2pct(t){ return (t/dur)*100; }
+
+function tlDraw(){
+  const sp=t2pct(csec), ep=t2pct(cend), pp=t2pct(Math.min(refVideo.currentTime||0,dur));
+  const lo=p=>`calc(${TL_PAD}px + ${p}% * (100% - ${TL_PAD*2}px) / 100%)`;
+  tlS.style.left=lo(sp); tlE.style.left=lo(ep); tlPh.style.left=lo(pp);
+  tlReg.style.left=lo(sp);
+  tlReg.style.width=`calc((${ep-sp}%) * (100% - ${TL_PAD*2}px) / 100%)`;
+  $('lbl-s').textContent=fmt(csec);
+  $('lbl-cur').textContent=fmt(refVideo.currentTime||0);
+  $('lbl-e').textContent=fmt(cend);
+  $('crop-info').textContent=`${fmt(csec)} → ${fmt(cend)}  (${(cend-csec).toFixed(1)}s)`;
+}
+
+function pxToTime(cx){ const r=tl.getBoundingClientRect(), x=Math.max(0,Math.min(cx-r.left-TL_PAD,tlW())); return (x/tlW())*dur; }
+
+tl.addEventListener('pointerdown',e=>{
+  const t=pxToTime(e.clientX), r=tl.getBoundingClientRect(), x=e.clientX-r.left;
+  const spx=TL_PAD+(csec/dur)*tlW(), epx=TL_PAD+(cend/dur)*tlW(), ppx=TL_PAD+((refVideo.currentTime||0)/dur)*tlW();
+  const SNAP=14;
+  if(Math.abs(x-spx)<SNAP) dragging='start';
+  else if(Math.abs(x-epx)<SNAP) dragging='end';
+  else if(Math.abs(x-ppx)<SNAP) dragging='play';
+  else { refVideo.currentTime=t; dragging='play'; }
+  tl.setPointerCapture(e.pointerId); e.preventDefault();
+});
+tl.addEventListener('pointermove',e=>{
+  if(!dragging) return;
+  const t=pxToTime(e.clientX);
+  if(dragging==='start') csec=Math.max(0,Math.min(t,cend-0.05));
+  else if(dragging==='end') cend=Math.min(dur,Math.max(t,csec+0.05));
+  else refVideo.currentTime=Math.max(0,Math.min(t,dur));
+  tlDraw();
+});
+tl.addEventListener('pointerup',()=>dragging=null);
+tl.addEventListener('pointercancel',()=>dragging=null);
+
+let rafCrop=null;
+function startCropRaf(){ stopCropRaf(); const loop=()=>{ tlDraw(); rafCrop=requestAnimationFrame(loop); }; rafCrop=requestAnimationFrame(loop); }
+function stopCropRaf(){ if(rafCrop){cancelAnimationFrame(rafCrop);rafCrop=null;} }
+
+refVideo.addEventListener('play', ()=>{ $('btn-pp').textContent='⏸'; startCropRaf(); });
+refVideo.addEventListener('pause',()=>{ $('btn-pp').textContent='▶'; stopCropRaf(); tlDraw(); });
+refVideo.addEventListener('ended',()=>{ $('btn-pp').textContent='▶'; stopCropRaf(); });
+refVideo.addEventListener('seeked', tlDraw);
+
+function toggleRefPlay(){ refVideo.paused?refVideo.play():refVideo.pause(); }
+function stepFrame(d){ refVideo.currentTime=Math.max(0,Math.min(dur,refVideo.currentTime+d/60)); }
+function setStart(){ csec=Math.max(0,Math.min(refVideo.currentTime,cend-0.05)); tlDraw(); }
+function setEnd()  { cend=Math.min(dur,Math.max(refVideo.currentTime,csec+0.05)); tlDraw(); }
+
+// ── 크롭 실행 ─────────────────────────────────────────────────────────────
+$('btn-crop').addEventListener('click',async()=>{
+  if(!sessionId) return;
+  if(cend<=csec){ alert('종료가 시작보다 커야 합니다'); return; }
+  $('btn-crop').disabled=true; $('log-crop').innerHTML='';
+  try {
+    const res=await fetch(`/api/crop/${sessionId}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({start:csec,end:cend})});
+    if(!res.ok) throw new Error(await res.text());
+    const reader=res.body.getReader(),dec=new TextDecoder(); let buf='';
+    while(true){
+      const{done,value}=await reader.read(); if(done) break;
+      buf+=dec.decode(value,{stream:true});
+      const lines=buf.split('\n'); buf=lines.pop();
+      for(const line of lines){
+        if(!line.startsWith('data: ')) continue;
+        const raw=line.slice(6).trim(); if(!raw) continue;
+        const d=JSON.parse(raw);
+        if(d.log) appendLog('log-crop',d.log);
+        if(d.error) appendLog('log-crop','오류: '+d.error);
+        if(d.done){
+          croppedFiles=d.files;
+          renderGrid('grid-cropped',croppedFiles,'cropped',()=>{
+            const v=document.querySelector('#grid-cropped video');
+            if(v) v.addEventListener('loadedmetadata',()=>GP.cropped.setDuration(v.duration),{once:true});
+          });
+          show('sec-cropped');
+          $('sec-cropped').scrollIntoView({behavior:'smooth',block:'start'});
+        }
+      }
+    }
+  } catch(e){ appendLog('log-crop','오류: '+e.message); }
+  finally{ $('btn-crop').disabled=false; }
+});
+
+// ── 그리드 렌더 ───────────────────────────────────────────────────────────
+function renderGrid(gridId,files,vtype,cb){
+  const grid=$(gridId); grid.innerHTML='';
+  files.forEach(name=>{
+    const src=`/api/videos/${sessionId}/${vtype}/${name}`;
+    const dl=`/api/download/${sessionId}/${vtype}/${name}`;
+    const c=document.createElement('div'); c.className='vid-card';
+    c.innerHTML=`<video src="${src}" preload="metadata" controls></video>
+      <div class="vid-foot">
+        <span class="vid-cam">${camLabel(name)}</span>
+        <span class="vid-name">${name}</span>
+        <a href="${dl}" download="${name}"><button class="btn-g btn-sm">↓ 다운로드</button></a>
+      </div>`;
+    grid.appendChild(c);
+  });
+  if(cb) cb();
+}
+
+// ── 다운로드 ─────────────────────────────────────────────────────────────
+function downloadAll(vtype){
+  const files=vtype==='synced'?syncedFiles:croppedFiles;
+  files.forEach((name,i)=>setTimeout(()=>{
+    const a=Object.assign(document.createElement('a'),{href:`/api/download/${sessionId}/${vtype}/${name}`,download:name});
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  },i*700));
+}
+</script>
+</body>
+</html>
